@@ -52,25 +52,55 @@ def read_points_nodes(case):
     return np.unique(xyz[:, 0]), np.unique(xyz[:, 1])
 
 
+def _binary_internal_field(path, kind, ncomp):
+    """internalField of an OpenFOAM `format binary;` file, or None if uniform.
+
+    Layout after the header: `internalField nonuniform List<kind>`, the count
+    as text, `(`, then count*ncomp raw scalars, then `)`.  OpenFOAM writes
+    little-endian 64-bit scalars unless an `arch` line says otherwise, and
+    this reader refuses any other arch rather than guess.  A `uniform` field is
+    text even in a binary file, so it is left to the ASCII path.
+    """
+    with open(path, 'rb') as fh:
+        raw = fh.read()
+    arch = re.search(rb'arch\s+"([^"]*)"', raw[:4096])
+    if arch and (b'LSB' not in arch.group(1) or b'scalar=64' not in arch.group(1)):
+        raise NotImplementedError('%s: binary arch %r is not LSB with 64-bit scalars'
+                                  % (path, arch.group(1).decode()))
+    m = re.search(rb'internalField\s+nonuniform\s+List<' + kind + rb'>\s*(\d+)\s*\(', raw)
+    if not m:
+        return None
+    n = int(m.group(1))
+    nbytes = 8 * ncomp * n
+    end = m.end() + nbytes
+    if raw[end:end + 1] != b')':
+        raise ValueError('%s: binary list of %d is not closed by ")" where expected'
+                         % (path, n))
+    vals = np.frombuffer(raw, dtype='<f8', count=ncomp * n, offset=m.end()).astype(np.float64)
+    return vals.reshape(-1, ncomp) if ncomp > 1 else vals
+
+
+def _is_binary(path):
+    with open(path, 'rb') as fh:
+        return re.search(rb'format\s+binary\s*;', fh.read(2048)) is not None
+
+
 def read_scalar_field(path, n_expected=None):
     """internalField of a volScalarField (nonuniform list or uniform value).
 
-    ASCII `writeFormat` only.  A field written with `format binary;` raises
-    NotImplementedError naming the file, because the alternative is a
-    UnicodeDecodeError several frames deep that reads like a corrupt file
-    rather than an unsupported one.  That cost real time once: the Cao A = 0
-    runs write binary fields, and the first diagnosis was that the files were
-    damaged.  Rewrite the case with `writeFormat ascii` in controlDict, or run
-    `foamFormatConvert`, if the field route is needed on such a case.
+    Reads both `writeFormat ascii` and `writeFormat binary` (little-endian,
+    64-bit scalars, which is OpenFOAM's default).  Binary support was added
+    2026-11-25 for the Cao A = 0 runs, which write binary fields; before that
+    this reader raised NotImplementedError on them, and the first diagnosis of
+    the UnicodeDecodeError that preceded that guard was that the files were
+    damaged.
     """
-    with open(path, 'rb') as fh:
-        head = fh.read(2048)
-    if re.search(rb'format\s+binary\s*;', head):
-        raise NotImplementedError(
-            '%s is written in OpenFOAM binary format, which this reader does not '
-            'parse; convert the case with foamFormatConvert or set '
-            'writeFormat ascii' % path)
-    with open(path, encoding='utf-8') as fh:
+    vals = _binary_internal_field(path, b'scalar', 1) if _is_binary(path) else None
+    if vals is not None:
+        if n_expected is not None and vals.size != n_expected:
+            raise ValueError(f'{path}: {vals.size} values, expected {n_expected}')
+        return vals
+    with open(path, encoding='utf-8', errors='replace') as fh:
         text = fh.read()
     m = re.search(r'internalField\s+nonuniform\s+List<scalar>\s*(\d+)', text)
     if m:
@@ -86,8 +116,13 @@ def read_scalar_field(path, n_expected=None):
 
 
 def read_vector_field(path, n_expected=None):
-    """internalField of a volVectorField as an (n, 3) array."""
-    with open(path, encoding='utf-8') as fh:
+    """internalField of a volVectorField as an (n, 3) array, ASCII or binary."""
+    vals = _binary_internal_field(path, b'vector', 3) if _is_binary(path) else None
+    if vals is not None:
+        if n_expected is not None and len(vals) != n_expected:
+            raise ValueError(f'{path}: {len(vals)} vectors, expected {n_expected}')
+        return vals
+    with open(path, encoding='utf-8', errors='replace') as fh:
         text = fh.read()
     m = re.search(r'internalField\s+nonuniform\s+List<vector>\s*(\d+)', text)
     if m:
