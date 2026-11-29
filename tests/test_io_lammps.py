@@ -235,3 +235,55 @@ def test_the_written_csv_is_byte_identical_to_the_existing_one(tmp_path):
     lammps.write_interface(lammps.extract_interface(lammps.read_dump(dump)), out)
     with open(out) as a, open(ref_csv) as b:
         assert a.read() == b.read()
+
+
+def _hex_frame(nc=40, nr=20, a=1.1):
+    """A hex lattice, bottom half type 1, top half type 2, as a Frame."""
+    h = a * np.sqrt(3) / 2
+    rows = []
+    k = 1
+    for j in range(2 * nr):
+        for i in range(nc):
+            rows.append([k, 1 if j < nr else 2, (i + 0.5 * (j % 2)) * a, j * h])
+            k += 1
+    data = np.array(rows, dtype=float)
+    return lammps.Frame(0, np.zeros(3), np.ones(3), ('id', 'type', 'x', 'y'), data), a, h, nc, nr
+
+
+def test_delaunay_interface_of_a_flat_boundary_is_one_line():
+    from rtfractal.boxcount.segments2d import box_counting_2d
+    from rtfractal.boxcount.scaling import dimension_2d
+    fr, a, h, nc, nr = _hex_frame()
+    segs = lammps.delaunay_interface(fr, max_edge=1.5 * a)
+    mids_y = np.concatenate([segs[:, 1], segs[:, 3]])
+    # every midpoint lies half a row above the last type-1 row
+    assert np.allclose(mids_y, (nr - 0.5) * h)
+    length = np.hypot(segs[:, 2] - segs[:, 0], segs[:, 3] - segs[:, 1]).sum()
+    assert abs(length - (nc - 1) * a) < 1.0 * a
+    sizes, counts, _ = box_counting_2d(segs, 2 * a, nc * a / 4)
+    assert abs(dimension_2d(sizes, counts)['dimension'] - 1.0) < 0.05
+
+
+def test_delaunay_interface_closes_around_a_bubble():
+    fr, a, h, nc, nr = _hex_frame()
+    t = fr.types()
+    xy = fr.data[:, 2:4]
+    c = np.array([20 * a, 6 * h])
+    inside = np.hypot(*(xy - c).T) < 3 * a
+    fr.data[inside & (t == 1), 1] = 2
+    segs = lammps.delaunay_interface(fr, max_edge=1.5 * a)
+    ends = np.round(np.concatenate([segs[:, :2], segs[:, 2:]]), 6)
+    pts, n = np.unique(ends, axis=0, return_counts=True)
+    near = np.hypot(*(pts - c).T) < 5 * a
+    # a closed curve: every endpoint of the bubble boundary is shared by two segments
+    assert near.any() and (n[near] == 2).all()
+
+
+def test_delaunay_interface_ignores_walls_and_needs_two_species():
+    fr, *_ = _hex_frame()
+    wall = fr.data[:5].copy(); wall[:, 1] = 3
+    fr2 = lammps.Frame(0, fr.box_lo, fr.box_hi, fr.columns, np.vstack([fr.data, wall]))
+    assert np.array_equal(lammps.delaunay_interface(fr), lammps.delaunay_interface(fr2))
+    one = fr.select(types=1)
+    with pytest.raises(ValueError, match='no interface'):
+        lammps.delaunay_interface(one)

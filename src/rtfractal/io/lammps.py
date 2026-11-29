@@ -6,7 +6,11 @@ nearest-neighbour pairs, thinned by the angular criterion of that paper's
 appendix III so that an atom hidden behind a nearer one of the same
 direction contributes nothing.
 
-The raw result is a POINT CLOUD; counting it with `boxcount.points2d`
+`delaunay_interface` builds Cao's other object, the midpoints JOINED into
+curves (his p. 3842), directly as segments from a Delaunay triangulation.
+That curve is what Cao box-counted.
+
+The raw midpoint result is a POINT CLOUD; counting it with `boxcount.points2d`
 measures the cloud density (D -> 2), not interface geometry.  To get a
 fractal dimension, reduce the cloud to a 1D curve with `reduce_to_curve`
 (median y per x-bin), convert to segments with `curve_to_segments`, and
@@ -267,6 +271,56 @@ def extract_interface(frame, types=(1, 2), exclude=(3,), dim=2,
             f'so there is no interface between them. Check --types against the '
             f'types present: {sorted(set(frame.types().tolist()))}.')
     return midpoint_interface(a, b, cutoff, angle, max_neighbours, dedup)
+
+
+def delaunay_interface(frame, types=(1, 2), max_edge=DEFAULT_CUTOFF):
+    """Cao's joined midpoint curve, built from a Delaunay triangulation.
+
+    Cao et al. (1992) defined the atomic interface as the midpoints between
+    each atom near the interface and its neighbours from the other half,
+    joined into a curve (PRA 45, 3841, p. 3842).  A Delaunay triangulation
+    of the two species gives that construction uniquely.  A triangle whose
+    vertices are not all one species has exactly two cross-species edges,
+    and the segment joining their midpoints is that triangle's piece of the
+    curve.  Adjacent mixed triangles share a cross-species edge, so the
+    pieces join into open curves and closed bubble boundaries, which is
+    the isocontour at 1/2 of the species indicator interpolated linearly on
+    the triangulation.
+
+    Only atoms of `types` are triangulated, so wall atoms of any other type
+    are excluded.  A triangle is dropped when either cross-species edge is
+    longer than `max_edge` (sigma), which keeps the hull and voids out, as
+    Cao's neighbour cutoff does.
+
+    Returns (n, 4) segments [x1, y1, x2, y2] for `boxcount.segments2d`.
+    """
+    from scipy.spatial import Delaunay
+
+    if len(types) != 2:
+        raise ValueError(f'two species make an interface, got {types}')
+    fluid = frame.select(types=types)
+    pos = fluid.positions(2)
+    t = fluid.types()
+    if (t == types[0]).sum() == 0 or (t == types[1]).sum() == 0:
+        raise ValueError(
+            f'{frame.path or "frame"}: timestep {frame.timestep} lacks one of '
+            f'types {types}, so there is no interface between them.')
+    tri = Delaunay(pos).simplices
+    tt = t[tri]
+    tri = tri[~((tt[:, 0] == tt[:, 1]) & (tt[:, 1] == tt[:, 2]))]
+    tt = t[tri]
+    # the vertex whose species differs from the other two
+    odd = np.where(tt[:, 0] == tt[:, 1], 2, np.where(tt[:, 0] == tt[:, 2], 1, 0))
+    rows = np.arange(len(tri))
+    k = tri[rows, odd]
+    j1 = tri[rows, (odd + 1) % 3]
+    j2 = tri[rows, (odd + 2) % 3]
+    pk, p1, p2 = pos[k], pos[j1], pos[j2]
+    keep = ((np.linalg.norm(pk - p1, axis=1) <= max_edge)
+            & (np.linalg.norm(pk - p2, axis=1) <= max_edge))
+    m1 = 0.5 * (pk + p1)[keep]
+    m2 = 0.5 * (pk + p2)[keep]
+    return np.ascontiguousarray(np.column_stack([m1, m2]))
 
 
 def reduce_to_curve(points, bin_width=None):
