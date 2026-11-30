@@ -136,3 +136,23 @@ def test_horizontal_section_misses_a_flat_sheet_off_its_level():
     ys = m.vertices[:, 1]
     assert len(slices.surface_horizontal_section(m, ys.max() + g.dy)) == 0
     assert len(slices.surface_horizontal_section(m, ys.min() - g.dy)) == 0
+
+
+def test_oblique_section_of_a_sphere_through_its_centre_is_a_great_circle():
+    m, g = sphere_mesh(96, 0.12)
+    c = np.full(3, 0.5 * L)
+    for nrm in ([1, 1, 0], [0.3, 1, 0.5], [0, 0, 1]):
+        segs = slices.surface_section(m, nrm, c)
+        r = np.hypot(np.concatenate([segs[:, 0], segs[:, 2]]),
+                     np.concatenate([segs[:, 1], segs[:, 3]]))
+        assert abs(r.mean() - 0.12) < 2 * g.dx
+
+
+def test_oblique_section_agrees_with_the_horizontal_and_vertical_cuts():
+    m, g = sphere_mesh(96, 0.12)
+    y0 = 0.5 * L + 0.05
+    h = slices.surface_horizontal_section(m, y0)
+    o = slices.surface_section(m, [0, 1, 0], [0.5 * L, y0, 0.5 * L])
+    length = lambda s: np.hypot(s[:, 2] - s[:, 0], s[:, 3] - s[:, 1]).sum()
+    assert len(h) == len(o)
+    assert abs(length(h) - length(o)) < 1e-9

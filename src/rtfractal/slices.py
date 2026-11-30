@@ -372,6 +372,52 @@ def surface_horizontal_section(mesh, y0):
         dtype=np.float64)
 
 
+def surface_section(mesh, normal, point):
+    """Segments where an arbitrary plane cuts a triangulated surface.
+
+    The plane has unit normal `normal` and passes through `point`.  The
+    vertical and horizontal cuts (`surface_plane_section`,
+    `surface_horizontal_section`) are special cases; this one also takes
+    oblique planes, which a test of the codimension rule over "almost every"
+    orientation needs.  Same crossing rule: a vertex on the plane counts as
+    on its positive side.
+
+    Returns (n, 4) float64 segments (u1, w1, u2, w2) in an orthonormal
+    in-plane basis: u = normal x z_hat (normalised; x_hat when the normal is
+    along z) and w = normal x u.  Lengths and box counts are unaffected by
+    the choice of basis.
+    """
+    n = np.asarray(normal, dtype=np.float64)
+    n = n / np.linalg.norm(n)
+    p0 = np.asarray(point, dtype=np.float64)
+    u = np.cross(n, [0.0, 0.0, 1.0])
+    if np.linalg.norm(u) < 1e-12:
+        u = np.array([1.0, 0.0, 0.0])
+    u = u / np.linalg.norm(u)
+    w = np.cross(n, u)
+    tv = mesh.triangle_vertices()
+    d = np.einsum('mkj,j->mk', tv - p0, n)
+    pos = d >= 0.0
+    crossed = pos.any(axis=1) & (~pos).any(axis=1)
+    tv, d, pos = tv[crossed], d[crossed], pos[crossed]
+    if len(tv) == 0:
+        return np.empty((0, 4))
+    out = np.full((len(tv), 2, 3), np.nan)
+    slot = np.zeros(len(tv), dtype=int)
+    for a, b in ((0, 1), (1, 2), (2, 0)):
+        da, db = d[:, a], d[:, b]
+        hit = pos[:, a] != pos[:, b]
+        den = da - db
+        t = np.where(hit, da / np.where(den == 0.0, 1.0, den), 0.0)
+        pt = tv[:, a] + t[:, None] * (tv[:, b] - tv[:, a])
+        idx = np.flatnonzero(hit)
+        out[idx, slot[idx]] = pt[idx]
+        slot[idx] += 1
+    out = out[slot == 2] - p0
+    pu, pw = out @ u, out @ w
+    return np.ascontiguousarray(np.column_stack([pu[:, 0], pw[:, 0], pu[:, 1], pw[:, 1]]))
+
+
 def surface_slice_dimension(mesh, grid, theta_deg, offset, chord=None, max_box=None,
                             min_box=None, factor=1.5, backend=None, offsets='covering',
                             trim='r2'):
