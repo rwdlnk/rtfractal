@@ -287,3 +287,31 @@ def test_delaunay_interface_ignores_walls_and_needs_two_species():
     one = fr.select(types=1)
     with pytest.raises(ValueError, match='no interface'):
         lammps.delaunay_interface(one)
+
+
+def _fcc_frame(n=10, nh=6, a=1.6):
+    """An FCC block, bottom half (y < split) type 1, top half type 2."""
+    base = np.array([[0, 0, 0], [.5, .5, 0], [.5, 0, .5], [0, .5, .5]])
+    pts = []
+    for i in range(n):
+        for j in range(2 * nh):
+            for k in range(n):
+                pts.append((np.array([i, j, k]) + base) * a)
+    pts = np.concatenate(pts)
+    typ = np.where(pts[:, 1] < nh * a - 1e-9, 1, 2)
+    data = np.column_stack([np.arange(1, len(pts) + 1), typ, pts])
+    return lammps.Frame(0, np.zeros(3), np.ones(3), ('id', 'type', 'x', 'y', 'z'), data), a, nh
+
+
+def test_delaunay_interface_3d_of_a_flat_boundary_is_a_plane():
+    from rtfractal.boxcount.triangles3d import box_counting_3d
+    from rtfractal.boxcount.scaling import dimension_3d
+    fr, a, nh = _fcc_frame(n=24, nh=3)
+    mesh = lammps.delaunay_interface_3d(fr, max_edge=1.0 * a)
+    y = mesh.vertices[:, 1]
+    split = nh * a - 0.25 * a        # midway between the last type-1 and first type-2 layers
+    # FCC Delaunay octahedra are degenerate, so some cross edges are
+    # second-neighbour edges whose midpoints sit a/4 off the mid-plane
+    assert np.all(np.abs(y - split) <= 0.25 * a + 1e-9)
+    d, c = box_counting_3d(mesh, 4 * a, factor=1.5, num_steps=6, min_delta=1.0 * a, max_delta=4 * a)
+    assert abs(dimension_3d(d, c)['dimension'] - 2.0) < 0.1

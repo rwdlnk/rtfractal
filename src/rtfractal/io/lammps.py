@@ -323,6 +323,69 @@ def delaunay_interface(frame, types=(1, 2), max_edge=DEFAULT_CUTOFF):
     return np.ascontiguousarray(np.column_stack([m1, m2]))
 
 
+def delaunay_interface_3d(frame, types=(1, 2), max_edge=DEFAULT_CUTOFF):
+    """The 3D counterpart of `delaunay_interface`: a triangulated surface.
+
+    On a Delaunay tetrahedralisation of the two species, a tetrahedron with
+    one atom of one species and three of the other has three cross-species
+    edges, and the triangle through their midpoints is its piece of the
+    surface.  One with two of each has four cross-species edges, and the
+    quadrilateral through their midpoints is split into two triangles.  This
+    is marching tetrahedra on the species indicator at 1/2.  A tetrahedron is
+    dropped when any cross-species edge is longer than `max_edge` (sigma).
+
+    Returns an `io.mesh.TriangleMesh` (vertices not shared between
+    triangles), ready for `boxcount.triangles3d` and `slices`.
+    """
+    from scipy.spatial import Delaunay
+    from .mesh import TriangleMesh
+
+    if len(types) != 2:
+        raise ValueError(f'two species make an interface, got {types}')
+    fluid = frame.select(types=types)
+    pos = fluid.positions(3)
+    isa = fluid.types() == types[0]
+    if isa.all() or not isa.any():
+        raise ValueError(
+            f'{frame.path or "frame"}: timestep {frame.timestep} lacks one of '
+            f'types {types}, so there is no interface between them.')
+    tet = Delaunay(pos).simplices
+    na = isa[tet].sum(axis=1)
+    tris = []
+
+    def mid(i, j):
+        return 0.5 * (pos[i] + pos[j])
+
+    def ok(*pairs):
+        good = np.ones(len(pairs[0][0]), dtype=bool)
+        for i, j in pairs:
+            good &= np.linalg.norm(pos[i] - pos[j], axis=1) <= max_edge
+        return good
+
+    # one odd vertex (na == 1 or na == 3)
+    t1 = tet[(na == 1) | (na == 3)]
+    a1 = isa[t1]
+    odd_is_a = a1.sum(axis=1) == 1
+    odd = np.where(odd_is_a, np.argmax(a1, axis=1), np.argmin(a1, axis=1))
+    r = np.arange(len(t1))
+    k = t1[r, odd]
+    o = [t1[r, (odd + q) % 4] for q in (1, 2, 3)]
+    g = ok((k, o[0]), (k, o[1]), (k, o[2]))
+    tris.append(np.stack([mid(k, o[0]), mid(k, o[1]), mid(k, o[2])], axis=1)[g])
+    # two of each (na == 2): quad AC, AD, BD, BC -> two triangles
+    t2 = tet[na == 2]
+    a2 = isa[t2]
+    oa = np.argsort(~a2, axis=1, kind='stable')     # the two A vertices first
+    r = np.arange(len(t2))
+    A, B, C, D = (t2[r, oa[:, q]] for q in range(4))
+    g = ok((A, C), (A, D), (B, D), (B, C))
+    ac, ad, bd, bc = mid(A, C), mid(A, D), mid(B, D), mid(B, C)
+    tris.append(np.stack([ac, ad, bd], axis=1)[g])
+    tris.append(np.stack([ac, bd, bc], axis=1)[g])
+    tv = np.concatenate(tris)
+    return TriangleMesh.from_arrays(tv.reshape(-1, 3), np.arange(3 * len(tv)).reshape(-1, 3))
+
+
 def reduce_to_curve(points, bin_width=None):
     """Bin a 2D midpoint cloud in x, take median y per bin -> (x, y) curve.
 
