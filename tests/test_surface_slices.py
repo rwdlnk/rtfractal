@@ -119,3 +119,20 @@ def test_the_two_routes_agree_on_a_smooth_surface():
     s = slices.surface_slice_dimension(m, g, 0.0, 0.0, max_box=0.05, min_box=2 * g.dx)
     f = slices.slice_dimension(a, g, 0.0, 0.0, max_box=0.05, min_box=2 * g.dx)
     assert abs(s['dimension'] - f['dimension']) < 0.05
+
+
+def test_horizontal_section_of_a_sphere_is_a_circle_of_the_right_radius():
+    m, g = sphere_mesh(96, 0.12)
+    for h in (0.0, 0.06):
+        segs = slices.surface_horizontal_section(m, 0.5 * L + h)
+        x = np.concatenate([segs[:, 0], segs[:, 2]]) - 0.5 * L
+        z = np.concatenate([segs[:, 1], segs[:, 3]]) - 0.5 * L
+        r = np.hypot(x, z)
+        assert abs(r.mean() - np.sqrt(0.12 ** 2 - h ** 2)) < 2 * g.dx
+
+
+def test_horizontal_section_misses_a_flat_sheet_off_its_level():
+    m, g = plane_mesh(48)
+    ys = m.vertices[:, 1]
+    assert len(slices.surface_horizontal_section(m, ys.max() + g.dy)) == 0
+    assert len(slices.surface_horizontal_section(m, ys.min() - g.dy)) == 0

@@ -336,6 +336,42 @@ def surface_plane_section(mesh, grid, theta_deg, offset, chord=None):
     return segs, extent
 
 
+def surface_horizontal_section(mesh, y0):
+    """Segments where the horizontal plane y = y0 cuts a triangulated surface.
+
+    `surface_plane_section` cuts only planes that contain the vertical.  A
+    mixing layer with normal y is a thin sheet, and only a horizontal plane
+    cuts it in the two directions in which it could be isotropic; such a
+    plane must sit inside the layer to meet it.  The crossing rule is the
+    same as there: a vertex exactly on the plane counts as above it.
+
+    Returns (n, 4) float64 segments (x1, z1, x2, z2), the in-plane
+    coordinates, for `boxcount.segments2d`.
+    """
+    tv = mesh.triangle_vertices()
+    d = tv[:, :, 1] - float(y0)
+    pos = d >= 0.0
+    crossed = pos.any(axis=1) & (~pos).any(axis=1)
+    tv, d, pos = tv[crossed], d[crossed], pos[crossed]
+    if len(tv) == 0:
+        return np.empty((0, 4))
+    out = np.full((len(tv), 2, 3), np.nan)
+    slot = np.zeros(len(tv), dtype=int)
+    for a, b in ((0, 1), (1, 2), (2, 0)):
+        da, db = d[:, a], d[:, b]
+        hit = pos[:, a] != pos[:, b]
+        den = da - db
+        t = np.where(hit, da / np.where(den == 0.0, 1.0, den), 0.0)
+        pt = tv[:, a] + t[:, None] * (tv[:, b] - tv[:, a])
+        idx = np.flatnonzero(hit)
+        out[idx, slot[idx]] = pt[idx]
+        slot[idx] += 1
+    out = out[slot == 2]
+    return np.ascontiguousarray(
+        np.column_stack([out[:, 0, 0], out[:, 0, 2], out[:, 1, 0], out[:, 1, 2]]),
+        dtype=np.float64)
+
+
 def surface_slice_dimension(mesh, grid, theta_deg, offset, chord=None, max_box=None,
                             min_box=None, factor=1.5, backend=None, offsets='covering',
                             trim='r2'):
