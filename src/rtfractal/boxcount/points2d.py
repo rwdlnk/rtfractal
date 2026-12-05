@@ -27,6 +27,8 @@ from .. import backend as _backend
 from .ladder import box_ladder
 from .offsets import offset_fractions, origin
 
+# Same legacy 1% bounding-box margin as segments2d.py; see the note there.
+# The 3D counters have none.
 MARGIN_FACTOR = 0.01
 
 

@@ -157,6 +157,17 @@ class SegmentCounter:
         return int(occ.copy_to_host().sum())
 
 
+# Bounding-box margin: 1% of the set's span on each side.  A LEGACY
+# CONVENTION, not a defect fix: inherited from FractalAnalyzer
+# (fractal_analyzer.py, 'Find bounding box and add margin') and kept so the
+# legacy counts reproduce bit for bit.  The 3D counter (triangles3d.py) has
+# NO margin, as the legacy fractal3d had none, so 2D and 3D counts differ in
+# this convention.  Measured 2026-12-05 (RT-Paper-Drafts
+# PRF/diagnostics/offset_reach/margin_test.*): padding both moves D_3D by
+# <= 0.003 and the Marstrand codimension by <= 0.003 where the largest box is
+# well inside the layer (Dalziel MPLIC 320x400x160), but by 0.10 on a thin
+# layer counted with few large boxes (Cao A = 0 400x400x200).  Unifying the
+# two is deferred until after the JFM resubmission.
 MARGIN_FACTOR = 0.01
 
 

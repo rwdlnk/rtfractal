@@ -212,6 +212,14 @@ def delta_ladder(initial, factor, num_steps, min_delta, max_delta):
 def box_counting_3d(mesh, initial, factor=1.5, num_steps=20, min_delta=None, max_delta=None,
                     backend=None, log=None, offsets='covering'):
     """-> (deltas, counts) with zero counts removed."""
+    # NO bounding-box margin here, unlike the 2D counters (segments2d.py,
+    # points2d.py: MARGIN_FACTOR = 0.01, a legacy convention); see the note
+    # in segments2d.py for the measured effect on the codimension.  A related
+    # fragility: when the set spans the domain wall to wall and a box size
+    # divides the domain exactly, the last grid line falls on a wall and a
+    # whole row of boxes can flip on rounding (PRF diagnostics offset_reach,
+    # 2026-12-05).  Rebuild ladders with delta_ladder(); never read them back
+    # from a CSV.
     bb = mesh.bbox
     char = bb.characteristic_length
     min_delta = char / 500 if min_delta is None else min_delta
