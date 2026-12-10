@@ -145,3 +145,23 @@ def test_solavof_input_parser(tmp_path):
                  '!Enter the disturbance parameters R,H,ILOW,IHIGH\n!--------!\n       0.4       .25    1   90\n')
     phys = solavof.derive_physics(solavof.parse_input(str(p)))
     assert (phys['NX'], phys['NY'], phys['H0'], phys['L'], phys['H']) == (160, 200, 0.25, 0.4, 0.5)
+
+
+def test_mixing_orientation_survives_crossed_end_values():
+    """A nearly overturned layer whose end values have crossed (the LBM
+    400x500x200 t = 30 s profile) must keep heavy on top, and its widths must
+    equal those of the same profile mirrored into the light-on-top frame."""
+    from rtfractal import mixing
+    y = (np.arange(500) + 0.5) * 0.001
+    h0 = 0.25
+    f = 0.5 + 0.25 * np.tanh((y - h0) / 0.05)          # heavy on top, mixed
+    f[:20] = np.linspace(0.52, f[19], 20)               # end values cross,
+    f[-20:] = np.linspace(f[-20], 0.48, 20)             # as at the end walls
+    assert f[0] > f[-1]
+    assert mixing.heavy_on_top(f, y, h0)
+    w = mixing.integral_widths(f, y, h0)
+    w_flip = mixing.integral_widths(1.0 - f, y, h0)
+    assert w['h_total'] == pytest.approx(w_flip['h_total'])
+    assert w['h_total'] < 0.2                           # correct 0.147; swapped 0.353
+    # a clean light-over-heavy step still reads as heavy-below
+    assert not mixing.heavy_on_top(np.where(y < h0, 1.0, 0.0), y, h0)

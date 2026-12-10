@@ -3,7 +3,7 @@
 2D (fields (nx, ny)) and 3D (alpha (nz, ny, nx)) share the horizontally
 averaged profile <F>(y) and its statistical (1 % threshold) and integral
 (Dalziel et al. 1999 Eq. 7) widths.  F = 1 is the heavy fluid; orientation is
-detected from the profile.
+detected from the profile (see `heavy_on_top`).
 """
 import numpy as np
 
@@ -11,8 +11,30 @@ _trapezoid = np.trapezoid if hasattr(np, 'trapezoid') else np.trapz
 EPS = 0.01
 
 
+def heavy_on_top(f_avg, y, h0):
+    """True when F = 1 (heavy) sits above h0, judged from the mean of the
+    profile above h0 against its mean below.
+
+    Until 2026-12-10 this compared the two end values, f_avg[-1] > f_avg[0].
+    That fails once the layer has nearly overturned: in the LBM 400x500x200
+    run at t = 30 s the profile is ~0.5 at both end walls, the end values
+    crossed (0.488 top, 0.511 bottom) while the half means did not (0.608 /
+    0.392), and every h_mn of that row came out with heavy and light
+    swapped.  The half means fail only when more than half of the heavy
+    fluid has crossed h0.  Wherever both ends are pure, the two tests agree,
+    so earlier results are unchanged.  An exact tie (a uniform profile)
+    falls back to the end-value test.  Phase 3's dissipation already
+    orients this way.
+    """
+    up = y >= h0
+    m_up, m_lo = float(np.mean(f_avg[up])), float(np.mean(f_avg[~up]))
+    if m_up != m_lo:
+        return m_up > m_lo
+    return bool(f_avg[-1] > f_avg[0])
+
+
 def statistical_width(f_avg, y, h0):
-    if f_avg[-1] > f_avg[0]:          # heavy on top
+    if heavy_on_top(f_avg, y, h0):
         up = np.where(f_avg < 1 - EPS)[0]
         lo = np.where(f_avg > EPS)[0]
     else:
@@ -29,7 +51,7 @@ def integral_widths(f_avg, y, h0):
     no conservation imposed.  ht = h_01, hb = h_10."""
     lo, up = y <= h0, y >= h0
     f_lo, f_up, y_lo, y_up = f_avg[lo], f_avg[up], y[lo], y[up]
-    if f_avg[-1] > f_avg[0]:
+    if heavy_on_top(f_avg, y, h0):
         h10, h11 = float(_trapezoid(f_lo, y_lo)), float(_trapezoid(f_up, y_up))
         h00, h01 = float(_trapezoid(1.0 - f_lo, y_lo)), float(_trapezoid(1.0 - f_up, y_up))
     else:
